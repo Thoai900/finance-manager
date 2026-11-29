@@ -1,8 +1,10 @@
 "use client";
 
 import { Plus, Zap } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   createContext,
+  Suspense,
   useContext,
   useEffect,
   useId,
@@ -64,8 +66,33 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <QuickAddContext value={{ open, setOpen }}>{children}</QuickAddContext>
+    <QuickAddContext value={{ open, setOpen }}>
+      {children}
+      {/* Suspense: useSearchParams phải chờ ở route động (cacheComponents). */}
+      <Suspense fallback={null}>
+        <OpenFromUrl setOpen={setOpen} />
+      </Suspense>
+    </QuickAddContext>
   );
+}
+
+/** `?add=1` (lối tắt của app cài trên màn hình chính) → mở hộp thoại rồi bỏ tham số khỏi URL. */
+function OpenFromUrl({ setOpen }: { setOpen: (open: boolean) => void }) {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const add = searchParams.get("add") === "1";
+
+  useEffect(() => {
+    if (!add) return;
+    setOpen(true);
+    const rest = new URLSearchParams(searchParams);
+    rest.delete("add");
+    const qs = rest.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [add, setOpen, pathname, router, searchParams]);
+
+  return null;
 }
 
 /** Nút mở hộp thoại thêm giao dịch. `variant="fab"`: nút tròn ở giữa thanh điều hướng dưới. */

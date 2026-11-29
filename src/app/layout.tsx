@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
@@ -16,7 +16,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Quản lý tài chính",
   description: "Quản lý thu chi cá nhân",
+  // iOS: "Thêm vào Màn hình chính" mở như app riêng.
+  appleWebApp: { capable: true, title: "Tài chính", statusBarStyle: "black" },
 };
+
+export const viewport: Viewport = { themeColor: "#0b1020" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
