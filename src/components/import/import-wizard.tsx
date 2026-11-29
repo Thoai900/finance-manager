@@ -334,11 +334,15 @@ export function ImportWizard({
               className="size-4 shrink-0 text-expense"
               aria-hidden
             />
-            Sau khi nhập, số dư ví sẽ là{" "}
-            <strong className="tabular-nums">{formatVnd(balanceAfter)}</strong>,
-            khác số dư cuối kỳ ({preview.closing}). Có thể còn thiếu một kỳ sao
-            kê trước kỳ này, hoặc có giao dịch nhập tay chưa khớp (xem bên
-            dưới).
+            <span>
+              Sau khi nhập, số dư ví sẽ là{" "}
+              <strong className="tabular-nums">
+                {formatVnd(balanceAfter)}
+              </strong>
+              , khác số dư cuối kỳ ({preview.closing}). Có thể còn thiếu một kỳ
+              sao kê trước kỳ này, hoặc có giao dịch nhập tay chưa khớp (xem bên
+              dưới).
+            </span>
           </p>
         )}
       </GlassCard>
