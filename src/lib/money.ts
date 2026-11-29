@@ -79,3 +79,24 @@ export function parseAmountInput(input: string): bigint | null {
   }
   return value;
 }
+
+/**
+ * Số tiền gọn cho nhãn nút: 35000n → "35k", 1500n → "1,5k", 1200000n → "1,2tr".
+ * Chỉ rút gọn khi giữ đúng giá trị với tối đa 3 chữ số lẻ; còn lại dùng "1.234.567 đ".
+ */
+export function formatVndShort(amount: bigint): string {
+  for (const [unit, suffix] of [
+    [1_000_000n, "tr"],
+    [1_000n, "k"],
+  ] as const) {
+    if (amount < unit) continue;
+    const whole = amount / unit;
+    const rest = (amount % unit)
+      .toString()
+      .padStart(unit.toString().length - 1, "0");
+    const decimals = rest.replace(/0+$/, "");
+    if (decimals.length > 3) break;
+    return `${groupFormatter.format(whole)}${decimals ? `,${decimals}` : ""}${suffix}`;
+  }
+  return formatVnd(amount);
+}

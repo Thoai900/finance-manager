@@ -1,7 +1,11 @@
 import { cache } from "react";
-import type { TransactionFormContext } from "@/components/transactions/transaction-dialog";
+import type {
+  TransactionFormContext,
+  TxTemplate,
+} from "@/components/transactions/transaction-dialog";
 import { db } from "@/lib/db";
 import type { NoteHint } from "@/lib/note-hint";
+import { pickTopCategoryIds } from "@/lib/top-categories";
 import { normalizeVn } from "@/lib/vn-text";
 import { requireOwner } from "@/server/auth-guard";
 import { listAccounts } from "./accounts";
@@ -12,6 +16,9 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Số nút danh mục hiện sẵn trong form. */
 export const TOP_CATEGORY_COUNT = 8;
 const MAX_NOTE_HINTS = 300;
+/** Số mẫu một chạm tối đa, và số lần lặp lại tối thiểu để thành mẫu. */
+const MAX_TEMPLATES = 4;
+const TEMPLATE_MIN_COUNT = 2;
 
 type Kind = "income" | "expense";
 
@@ -29,21 +36,11 @@ async function topCategoryIds(
     _count: { _all: true },
     orderBy: { _count: { categoryId: "desc" } },
   });
-  const kindOf = new Map<string, Kind>();
-  for (const c of tree) {
-    kindOf.set(c.id, c.kind);
-    for (const ch of c.children) kindOf.set(ch.id, c.kind);
-  }
-  const result: Record<Kind, string[]> = { income: [], expense: [] };
-  const add = (id: string) => {
-    const kind = kindOf.get(id);
-    const list = kind ? result[kind] : null;
-    if (list && list.length < TOP_CATEGORY_COUNT && !list.includes(id))
-      list.push(id);
-  };
-  for (const u of usage) if (u.categoryId) add(u.categoryId);
-  for (const c of tree) add(c.id);
-  return result;
+  return pickTopCategoryIds(
+    usage.flatMap((u) => (u.categoryId ? [u.categoryId] : [])),
+    tree,
+    TOP_CATEGORY_COUNT,
+  );
 }
 
 /** Ghi chú đã nhập trong 1 năm qua → danh mục hay đi kèm nhất, để gợi ý khi gõ ghi chú. */
@@ -86,6 +83,39 @@ async function noteHints(): Promise<NoteHint[]> {
   return hints.sort((a, b) => b.count - a.count).slice(0, MAX_NOTE_HINTS);
 }
 
+/**
+ * Mẫu một chạm: giao dịch nhập tay lặp lại (cùng loại, số tiền, ví, danh mục, ghi chú) trong 90 ngày qua,
+ * kể cả giao dịch nhập tay đã ghép với sao kê. Bỏ mẫu có ví đã lưu trữ.
+ */
+async function templates(activeAccountIds: Set<string>): Promise<TxTemplate[]> {
+  const rows = await db.transaction.groupBy({
+    by: ["type", "amount", "accountId", "toAccountId", "categoryId", "note"],
+    where: {
+      OR: [{ importBatchId: null }, { manualOccurredAt: { not: null } }],
+      occurredAt: { gte: new Date(Date.now() - 90 * DAY) },
+    },
+    _count: { _all: true },
+    orderBy: { _count: { id: "desc" } },
+    take: 30,
+  });
+  return rows
+    .filter(
+      (r) =>
+        r._count._all >= TEMPLATE_MIN_COUNT &&
+        activeAccountIds.has(r.accountId) &&
+        (r.toAccountId === null || activeAccountIds.has(r.toAccountId)),
+    )
+    .slice(0, MAX_TEMPLATES)
+    .map((r) => ({
+      type: r.type,
+      amount: r.amount.toString(),
+      accountId: r.accountId,
+      toAccountId: r.toAccountId,
+      categoryId: r.categoryId,
+      note: r.note,
+    }));
+}
+
 /** Dữ liệu cho form thêm/sửa giao dịch. `cache`: layout và trang dùng chung trong một request. */
 export const getTransactionFormContext = cache(
   async (): Promise<TransactionFormContext> => {
@@ -112,6 +142,9 @@ export const getTransactionFormContext = cache(
         lastAccountId ?? accounts.find((a) => !a.archived)?.id ?? "",
       topCategoryIds: await topCategoryIds(tree),
       noteHints: hints,
+      templates: await templates(
+        new Set(accounts.filter((a) => !a.archived).map((a) => a.id)),
+      ),
     };
   },
 );

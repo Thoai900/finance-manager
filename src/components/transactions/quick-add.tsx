@@ -1,13 +1,29 @@
 "use client";
 
-import { Plus } from "lucide-react";
-import { createContext, useContext, useEffect, useState } from "react";
-import { cn } from "@/lib/cn";
-import { GlassDialog } from "../glass/glass-dialog";
+import { Plus, Zap } from "lucide-react";
 import {
-  type StickyValues,
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useState,
+  useTransition,
+} from "react";
+import { cn } from "@/lib/cn";
+import { isoToDmy, todayVnIso } from "@/lib/dates";
+import { formatVnd, formatVndPlain, formatVndShort } from "@/lib/money";
+import { parseQuickLine, resolveQuickLine } from "@/lib/quick-line";
+import { createTransaction } from "@/server/actions/transactions";
+import { FormError } from "../form-field";
+import { GlassDialog } from "../glass/glass-dialog";
+import { GlassInput } from "../glass/glass-input";
+import {
+  categoryName,
+  type Draft,
   TransactionForm,
   type TransactionFormContext,
+  type TxTemplate,
+  useSavedToast,
 } from "./transaction-dialog";
 
 type QuickAddState = { open: boolean; setOpen: (open: boolean) => void };
@@ -86,29 +102,243 @@ export function QuickAddButton({
   );
 }
 
-/** Hộp thoại thêm giao dịch. "Lưu & thêm tiếp" giữ loại, ngày, ví và làm mới các ô còn lại. */
-export function QuickAddDialog({ ctx }: { ctx: TransactionFormContext }) {
-  const { open, setOpen } = useContext(QuickAddContext);
-  const [round, setRound] = useState(0);
-  const [sticky, setSticky] = useState<StickyValues | undefined>();
+function txFormData(values: Record<string, string | null>) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(values)) if (v !== null) fd.set(k, v);
+  return fd;
+}
 
-  function onOpenChange(next: boolean) {
-    setOpen(next);
-    if (!next) setSticky(undefined);
+/**
+ * Nhập cả giao dịch trong một dòng: "cafe 35k hôm qua", "+ lương 25tr".
+ * Đủ số tiền và đoán được danh mục → Enter lưu ngay vào ví mặc định, ô trống lại để nhập tiếp.
+ * Thiếu → Enter chuyển phần đã hiểu xuống form bên dưới để điền nốt.
+ */
+function QuickLineInput({
+  ctx,
+  autoFocus,
+  onHandoff,
+}: {
+  ctx: TransactionFormContext;
+  autoFocus: boolean;
+  onHandoff: (draft: Draft) => void;
+}) {
+  const id = useId();
+  const showSaved = useSavedToast();
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const [today] = useState(todayVnIso);
+
+  const line = parseQuickLine(text, today);
+  const { type, categoryId } = resolveQuickLine(line, ctx.noteHints);
+  const account = ctx.accounts.find((a) => a.id === ctx.defaultAccountId);
+  const complete = line.amount !== null && categoryId !== null;
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!text.trim() || pending) return;
+    if (!complete) {
+      onHandoff({
+        type,
+        date: line.date,
+        accountId: ctx.defaultAccountId,
+        amount: line.amount !== null ? formatVndPlain(line.amount) : undefined,
+        note: line.note,
+      });
+      setText("");
+      return;
+    }
+    startTransition(async () => {
+      const r = await createTransaction(
+        txFormData({
+          type,
+          amount: line.amount!.toString(),
+          date: line.date,
+          accountId: ctx.defaultAccountId,
+          categoryId,
+          note: line.note,
+        }),
+      );
+      if (!r.ok) return setError(r.error);
+      setError(null);
+      setText("");
+      showSaved({
+        id: r.id,
+        type,
+        amount: line.amount,
+        label: categoryName(ctx, categoryId),
+      });
+    });
   }
 
   return (
-    <GlassDialog open={open} onOpenChange={onOpenChange} title="Thêm giao dịch">
+    <form onSubmit={onSubmit} className="flex flex-col gap-1.5 text-sm">
+      <label htmlFor={id} className="flex items-center gap-1.5 text-fg-muted">
+        <Zap className="size-4" aria-hidden />
+        Nhập nhanh một dòng
+      </label>
+      <GlassInput
+        id={id}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="cafe 35k · grab 50k hôm qua · + lương 25tr"
+        autoComplete="off"
+        enterKeyHint="done"
+        aria-describedby={`${id}-preview`}
+        readOnly={pending}
+        className="text-base"
+        autoFocus={autoFocus}
+      />
+      <p id={`${id}-preview`} className="min-h-5 text-fg-muted">
+        {!text.trim()
+          ? "Enter để lưu vào ví mặc định. Dấu + đầu dòng là khoản thu."
+          : [
+              type === "income" ? "Thu" : "Chi",
+              line.amount !== null ? formatVnd(line.amount) : "chưa có số tiền",
+              categoryName(ctx, categoryId) ?? "chưa đoán được danh mục",
+              isoToDmy(line.date),
+              account?.name,
+            ]
+              .filter(Boolean)
+              .join(" · ") +
+            (complete ? " — Enter để lưu" : " — Enter để điền tiếp ở form")}
+      </p>
+      <FormError message={error} />
+    </form>
+  );
+}
+
+function templateLabel(ctx: TransactionFormContext, t: TxTemplate) {
+  return (
+    t.note ??
+    categoryName(ctx, t.categoryId) ??
+    (t.type === "transfer" ? "Chuyển khoản" : "Giao dịch")
+  );
+}
+
+/** Lưu ngay bằng một chạm các giao dịch hay lặp lại, ngày hôm nay. Có nút Hoàn tác trên thông báo. */
+function TemplateButtons({
+  ctx,
+  onSaved,
+}: {
+  ctx: TransactionFormContext;
+  onSaved: () => void;
+}) {
+  const showSaved = useSavedToast();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  function save(t: TxTemplate) {
+    startTransition(async () => {
+      const r = await createTransaction(
+        txFormData({
+          type: t.type,
+          amount: t.amount,
+          date: todayVnIso(),
+          accountId: t.accountId,
+          toAccountId: t.toAccountId,
+          categoryId: t.categoryId,
+          note: t.note,
+        }),
+      );
+      if (!r.ok) return setError(r.error);
+      showSaved({
+        id: r.id,
+        type: t.type,
+        amount: BigInt(t.amount),
+        label: templateLabel(ctx, t),
+      });
+      onSaved();
+    });
+  }
+
+  return (
+    <section aria-label="Lưu ngay" className="flex flex-col gap-1.5 text-sm">
+      <p className="text-fg-muted">Lưu ngay (hôm nay)</p>
+      <div className="flex flex-wrap gap-2">
+        {ctx.templates.map((t, i) => {
+          const label = templateLabel(ctx, t);
+          const amount = BigInt(t.amount);
+          const account = ctx.accounts.find((a) => a.id === t.accountId)?.name;
+          return (
+            <button
+              key={i}
+              type="button"
+              disabled={pending}
+              onClick={() => save(t)}
+              aria-label={`Lưu ngay: ${label}, ${formatVnd(amount)}, ví ${account ?? ""}`}
+              className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+            >
+              <span>{label}</span>
+              <span
+                className={cn(
+                  "tabular-nums",
+                  t.type === "income" && "text-income",
+                  t.type === "expense" && "text-expense",
+                )}
+              >
+                {formatVndShort(amount)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <FormError message={error} />
+    </section>
+  );
+}
+
+/** Nội dung hộp thoại; tạo lại mỗi lần mở nên trạng thái luôn bắt đầu mới. */
+function QuickAddContent({
+  ctx,
+  onClose,
+}: {
+  ctx: TransactionFormContext;
+  onClose: () => void;
+}) {
+  // Máy có chuột/bàn phím: focus ô một dòng. Điện thoại: focus ô số tiền (bàn phím số).
+  const [focusLine, setFocusLine] = useState(
+    () => window.matchMedia("(pointer: fine)").matches,
+  );
+  const [round, setRound] = useState(0);
+  const [draft, setDraft] = useState<Draft | undefined>();
+
+  function restartForm(next: Draft) {
+    setDraft(next);
+    setFocusLine(false);
+    setRound((r) => r + 1);
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <QuickLineInput ctx={ctx} autoFocus={focusLine} onHandoff={restartForm} />
+      {ctx.templates.length ? (
+        <TemplateButtons ctx={ctx} onSaved={onClose} />
+      ) : null}
+      <div
+        role="separator"
+        className="flex items-center gap-3 text-xs text-fg-muted before:h-px before:flex-1 before:bg-glass-border after:h-px after:flex-1 after:bg-glass-border"
+      >
+        hoặc điền form
+      </div>
       <TransactionForm
         key={round}
         ctx={ctx}
-        sticky={sticky}
-        onDone={() => onOpenChange(false)}
-        onAgain={(values) => {
-          setSticky(values);
-          setRound((r) => r + 1);
-        }}
+        draft={draft}
+        autoFocusAmount={!focusLine}
+        onDone={onClose}
+        onAgain={restartForm}
       />
+    </div>
+  );
+}
+
+/** Hộp thoại thêm giao dịch dùng chung cho mọi trang. */
+export function QuickAddDialog({ ctx }: { ctx: TransactionFormContext }) {
+  const { open, setOpen } = useContext(QuickAddContext);
+  return (
+    <GlassDialog open={open} onOpenChange={setOpen} title="Thêm giao dịch">
+      <QuickAddContent ctx={ctx} onClose={() => setOpen(false)} />
     </GlassDialog>
   );
 }

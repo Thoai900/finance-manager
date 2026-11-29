@@ -49,10 +49,66 @@ export type TransactionFormContext = {
   /** Danh mục hiện sẵn thành nút, theo loại thu/chi (dùng nhiều nhất trước). */
   topCategoryIds: Record<Kind, string[]>;
   noteHints: NoteHint[];
+  /** Mẫu một chạm: giao dịch nhập tay hay lặp lại. */
+  templates: TxTemplate[];
 };
 
-/** Giữ lại sau "Lưu & thêm tiếp" để nhập liền nhiều khoản cùng loại, ngày, ví. */
-export type StickyValues = { type: TxType; date: string; accountId: string };
+/** Giao dịch mẫu để lưu bằng một chạm. `amount`: số nguyên dạng chuỗi ("35000"). */
+export type TxTemplate = {
+  type: TxType;
+  amount: string;
+  accountId: string;
+  toAccountId: string | null;
+  categoryId: string | null;
+  note: string | null;
+};
+
+/**
+ * Giá trị ban đầu cho form thêm: giữ lại loại, ngày, ví sau "Lưu & thêm tiếp",
+ * hoặc nhận số tiền/ghi chú từ dòng nhập nhanh.
+ */
+export type Draft = {
+  type: TxType;
+  date: string;
+  accountId: string;
+  amount?: string;
+  note?: string;
+};
+
+/** Tên danh mục (gồm danh mục con) theo id. */
+export function categoryName(ctx: TransactionFormContext, id: string | null) {
+  if (!id) return null;
+  return (
+    ctx.categories.flatMap((c) => [c, ...c.children]).find((c) => c.id === id)
+      ?.name ?? null
+  );
+}
+
+/** Thông báo "Đã lưu …" kèm nút Hoàn tác (xoá giao dịch vừa tạo). */
+export function useSavedToast() {
+  const showToast = useToast();
+  return (saved: {
+    id: string;
+    type: TxType;
+    amount: bigint | null;
+    label: string | null;
+  }) => {
+    const sign =
+      saved.type === "income" ? "+" : saved.type === "expense" ? "−" : "";
+    showToast({
+      message: `Đã lưu ${sign}${saved.amount !== null ? formatVnd(saved.amount) : ""}${saved.label ? ` · ${saved.label}` : ""}`,
+      action: {
+        label: "Hoàn tác",
+        onClick: async () => {
+          const r = await deleteTransaction(saved.id);
+          showToast({
+            message: r.ok ? "Đã hoàn tác" : `Không hoàn tác được: ${r.error}`,
+          });
+        },
+      },
+    });
+  };
+}
 
 const FormContext = createContext<TransactionFormContext | null>(null);
 
@@ -140,7 +196,13 @@ const UNIT_BUTTONS = [
 ] as const;
 
 /** Ô số tiền nhận "35k", "1tr2"…; hiện số đã hiểu ngay bên dưới. */
-function AmountField({ defaultValue }: { defaultValue?: string }) {
+function AmountField({
+  defaultValue,
+  autoFocus,
+}: {
+  defaultValue?: string;
+  autoFocus: boolean;
+}) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(defaultValue ?? "");
@@ -169,7 +231,7 @@ function AmountField({ defaultValue }: { defaultValue?: string }) {
           aria-describedby={`${id}-preview`}
           className="text-base"
           required
-          autoFocus
+          autoFocus={autoFocus}
         />
         {UNIT_BUTTONS.map(({ suffix, label }) => (
           <button
@@ -280,28 +342,31 @@ function CategoryPicker({
 export function TransactionForm({
   ctx,
   transaction,
-  sticky,
+  draft,
+  autoFocusAmount = true,
   onDone,
   onAgain,
 }: {
   ctx: TransactionFormContext;
   transaction?: TransactionFormValues;
-  sticky?: StickyValues;
+  draft?: Draft;
+  /** false khi ô nhập nhanh một dòng đang được focus. */
+  autoFocusAmount?: boolean;
   onDone: () => void;
-  onAgain?: (sticky: StickyValues) => void;
+  onAgain?: (draft: Draft) => void;
 }) {
-  const showToast = useToast();
+  const showSaved = useSavedToast();
   const formRef = useRef<HTMLFormElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const [type, setType] = useState<TxType>(
-    transaction?.type ?? sticky?.type ?? "expense",
+    transaction?.type ?? draft?.type ?? "expense",
   );
   // Danh mục người dùng đã chọn. Chưa chọn thì dùng gợi ý theo ghi chú, tính lại mỗi lần hiển thị
   // để gợi ý theo kịp dữ liệu mới (ghi chú vừa lưu bằng "Lưu & thêm tiếp").
   const [chosenCategoryId, setChosenCategoryId] = useState<string | null>(
     transaction?.categoryId ?? null,
   );
-  const [note, setNote] = useState(transaction?.note ?? "");
+  const [note, setNote] = useState(transaction?.note ?? draft?.note ?? "");
   const [today] = useState(todayVnIso);
 
   const kind: Kind | null = type === "transfer" ? null : type;
@@ -317,30 +382,13 @@ export function TransactionForm({
     (result, submitter) => {
       if (transaction) return onDone();
       const form = new FormData(formRef.current!);
-      const amount = parseAmountInput(String(form.get("amount") ?? ""));
-      const sign = type === "income" ? "+" : type === "expense" ? "−" : "";
-      const category = categoryId
-        ? ctx.categories
-            .flatMap((c) => [c, ...c.children])
-            .find((c) => c.id === categoryId)?.name
-        : null;
-      const id = "id" in result ? String(result.id) : null;
-      showToast({
-        message: `Đã lưu ${sign}${amount !== null ? formatVnd(amount) : ""}${category ? ` · ${category}` : ""}`,
-        action: id
-          ? {
-              label: "Hoàn tác",
-              onClick: async () => {
-                const r = await deleteTransaction(id);
-                showToast({
-                  message: r.ok
-                    ? "Đã hoàn tác"
-                    : `Không hoàn tác được: ${r.error}`,
-                });
-              },
-            }
-          : undefined,
-      });
+      if ("id" in result)
+        showSaved({
+          id: String(result.id),
+          type,
+          amount: parseAmountInput(String(form.get("amount") ?? "")),
+          label: categoryName(ctx, categoryId),
+        });
       if (onAgain && submitter?.dataset.intent === "again") {
         onAgain({
           type,
@@ -353,7 +401,7 @@ export function TransactionForm({
     },
   );
   const accountDefault =
-    transaction?.accountId ?? sticky?.accountId ?? ctx.defaultAccountId;
+    transaction?.accountId ?? draft?.accountId ?? ctx.defaultAccountId;
 
   return (
     <form
@@ -407,7 +455,10 @@ export function TransactionForm({
             ))}
           </fieldset>
 
-          <AmountField defaultValue={transaction?.amount} />
+          <AmountField
+            defaultValue={transaction?.amount ?? draft?.amount}
+            autoFocus={autoFocusAmount}
+          />
         </>
       )}
 
@@ -439,7 +490,7 @@ export function TransactionForm({
             <GlassInput
               type="date"
               name="date"
-              defaultValue={transaction?.date ?? sticky?.date ?? today}
+              defaultValue={transaction?.date ?? draft?.date ?? today}
               required
             />
           </FormField>

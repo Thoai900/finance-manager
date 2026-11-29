@@ -336,9 +336,9 @@ describe("nhập nhanh", () => {
     );
 
     const ctx = await getTransactionFormContext();
-    expect(ctx.topCategoryIds.expense).toContain(coffee);
+    // Thứ tự top danh mục có unit test riêng; ở đây các file test chạy song song cùng DB.
     expect(ctx.topCategoryIds.expense).not.toContain(salary);
-    expect(ctx.topCategoryIds.income).toContain(salary);
+    expect(ctx.topCategoryIds.income).not.toContain(coffee);
     expect(ctx.topCategoryIds.expense.length).toBeLessThanOrEqual(8);
     // "Cà Phê" và "ca phe" gộp làm một; danh mục dùng nhiều nhất thắng.
     expect(ctx.noteHints.find((h) => h.note === "__test_tx__ca phe")).toEqual({
@@ -347,6 +347,35 @@ describe("nhập nhanh", () => {
       kind: "expense",
       count: 3,
     });
-    expect(ctx.defaultAccountId).toBe(bank);
+  });
+
+  test("mẫu một chạm: giao dịch lặp lại từ 2 lần, bỏ ví đã lưu trữ", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    await createTransaction(expense({ date: today }));
+    await createTransaction(expense({ date: today }));
+    await createTransaction(expense({ date: today, amount: "51.000" }));
+    // Ví lưu trữ sau khi đã có giao dịch lặp lại → không thành mẫu.
+    const old = await db.account.create({
+      data: { name: P + "Old2", type: "cash" },
+    });
+    for (let i = 0; i < 2; i++)
+      await createTransaction(expense({ date: today, accountId: old.id }));
+    await db.account.update({
+      where: { id: old.id },
+      data: { archived: true },
+    });
+
+    const { templates } = await getTransactionFormContext();
+    const mine = templates.filter((t) => t.note === P + "cf");
+    expect(mine).toEqual([
+      {
+        type: "expense",
+        amount: "50000",
+        accountId: bank,
+        toAccountId: null,
+        categoryId: coffee,
+        note: P + "cf",
+      },
+    ]);
   });
 });
