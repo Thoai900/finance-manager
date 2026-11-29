@@ -1,10 +1,16 @@
-import { ChevronRight, Tags, Wallet, Wand2 } from "lucide-react";
+import { ChevronRight, FileUp, Tags, Wallet, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { GlassCard } from "@/components/glass/glass-card";
 import { LogoutButton } from "@/components/app-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 const LINKS = [
+  {
+    href: "/import",
+    label: "Nhập sao kê",
+    hint: "Tải file .xlsx Techcombank, xem lịch sử các lần nhập",
+    icon: FileUp,
+  },
   {
     href: "/settings/accounts",
     label: "Ví",

@@ -354,3 +354,135 @@ describe("nhập", () => {
     expect(updated.searchText).toContain("quan ca phe la");
   });
 });
+
+describe("ghép với giao dịch nhập tay", () => {
+  const manual = (amount: bigint, date: string, note: string) =>
+    db.transaction.create({
+      data: {
+        type: "expense",
+        amount,
+        accountId,
+        categoryId: "cat_an_uong",
+        occurredAt: new Date(`${date}T00:00:00+07:00`),
+        note: P + note,
+      },
+    });
+
+  test("ghép thay vì nhập thêm, giữ ghi chú và danh mục; nhập lại không trùng; hoàn tác trả lại như cũ", async () => {
+    // Ngày nhập tay lệch ngày sao kê 1 ngày (FT3 ghi 02/11) và đúng ngày thực tế (FT4: NGAY 08/11).
+    const cafe = await manual(45000n, "2026-11-01", "cafe la");
+    const moca = await manual(69000n, "2026-11-08", "moca");
+
+    const r = await previewStatement(await form(await novFile()));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.preview).toMatchObject({
+      newCount: 3,
+      matchedCount: 2,
+      duplicateCount: 0,
+      // Ví chỉ có 2 giao dịch nhập tay sẽ được ghép → vẫn đặt số dư ban đầu theo đầu kỳ.
+      setsInitialBalance: true,
+      matchesClosing: true,
+      unmatchedManual: [],
+    });
+    expect(r.preview.rows.find((x) => x.key === P + "FT3")?.match).toEqual({
+      date: "2026-11-01",
+      note: P + "cafe la",
+      label: "Ăn uống",
+      amount: "−45.000 đ",
+    });
+
+    const imported = await importStatement(
+      await form(await novFile(), choices()),
+    );
+    if (!imported.ok) throw new Error(imported.error);
+    expect(imported.summary).toMatchObject({
+      imported: 3,
+      merged: 2,
+      skipped: 0,
+      matchesClosing: true,
+    });
+    expect(await db.transaction.count({ where: { accountId } })).toBe(5);
+    expect(await balance()).toBe(BigInt(NOV_CLOSING));
+    const merged = await db.transaction.findUniqueOrThrow({
+      where: { id: cafe.id },
+    });
+    expect(merged).toMatchObject({
+      importKey: P + "FT3",
+      note: P + "cafe la",
+      categoryId: "cat_an_uong",
+      counterparty: "QUAN CA PHE LA",
+      occurredAt: new Date("2026-11-02T00:00:00+07:00"),
+      manualOccurredAt: cafe.occurredAt,
+    });
+    expect(merged.importBatchId).not.toBeNull();
+
+    // Nhập lại cùng file: dòng đã ghép cũng tính là đã có.
+    expect(
+      await importStatement(await form(await novFile(), choices())),
+    ).toMatchObject({ ok: false });
+
+    await undoImport(merged.importBatchId!);
+    const restored = await db.transaction.findMany({
+      where: { accountId },
+      orderBy: { occurredAt: "asc" },
+    });
+    expect(restored.map((t) => t.id)).toEqual([cafe.id, moca.id]);
+    expect(restored[0]).toMatchObject({
+      importBatchId: null,
+      importKey: null,
+      counterparty: null,
+      rawDescription: null,
+      manualOccurredAt: null,
+      occurredAt: cafe.occurredAt,
+      note: P + "cafe la",
+    });
+    expect(
+      (await db.account.findUniqueOrThrow({ where: { id: accountId } }))
+        .initialBalance,
+    ).toBe(0n);
+  });
+
+  test("bỏ ghép thì nhập thành giao dịch riêng; giao dịch nhập tay không khớp được liệt kê", async () => {
+    const cafe = await manual(45000n, "2026-11-02", "cafe la");
+    await manual(12345n, "2026-11-05", "go nham");
+
+    const r = await previewStatement(await form(await novFile()));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.preview.matchedCount).toBe(1);
+    expect(r.preview.unmatchedManual).toEqual([
+      {
+        date: "2026-11-05",
+        note: P + "go nham",
+        label: "Ăn uống",
+        amount: "−12.345 đ",
+      },
+    ]);
+    expect(r.preview.matchesClosing).toBe(false);
+
+    const imported = await importStatement(
+      await form(await novFile(), choices({ unmatch: [P + "FT3"] })),
+    );
+    if (!imported.ok) throw new Error(imported.error);
+    expect(imported.summary).toMatchObject({ imported: 5, merged: 0 });
+    expect(
+      (await db.transaction.findUniqueOrThrow({ where: { id: cafe.id } }))
+        .importBatchId,
+    ).toBeNull();
+    expect(await db.transaction.count({ where: { accountId } })).toBe(7);
+  });
+
+  test("giao dịch nhập tay bị sửa sau khi xem trước: lúc nhập tìm lại cặp ghép theo dữ liệu mới", async () => {
+    const cafe = await manual(45000n, "2026-11-02", "cafe la");
+    const preview = await previewStatement(await form(await novFile()));
+    expect(preview.ok && preview.preview.matchedCount).toBe(1);
+    // Đổi số tiền sau khi xem trước; bước nhập đọc lại file và ghép lại từ đầu.
+    await db.transaction.update({
+      where: { id: cafe.id },
+      data: { amount: 46000n },
+    });
+    const r = await importStatement(await form(await novFile(), choices()));
+    if (!r.ok) throw new Error(r.error);
+    // Không còn khớp → FT3 được nhập thành dòng mới, giao dịch nhập tay giữ nguyên.
+    expect(r.summary).toMatchObject({ imported: 5, merged: 0 });
+  });
+});

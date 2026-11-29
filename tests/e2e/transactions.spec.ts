@@ -42,10 +42,10 @@ test("thêm khoản chi làm số dư giảm đúng số tiền, xoá thì trả
     .getByRole("combobox", { name: "Ví", exact: true })
     .selectOption({ label: "Techcombank" });
   await dialog
-    .getByRole("combobox", { name: "Danh mục" })
+    .getByRole("combobox", { name: "Danh mục khác" })
     .selectOption({ label: "Ăn uống" });
   await dialog.getByLabel("Ghi chú").fill(note);
-  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
   await expect(dialog).toBeHidden();
 
   const row = page.getByRole("button", { name: new RegExp(note) });
@@ -66,4 +66,123 @@ test("thêm khoản chi làm số dư giảm đúng số tiền, xoá thì trả
     page.getByRole("button", { name: new RegExp(note) }),
   ).toHaveCount(0);
   expect(await techcombankBalance(page)).toBe(before);
+});
+
+test("nhập nhanh: phím N, gõ tắt 35k, nút danh mục, lưu & thêm tiếp, hoàn tác", async ({
+  page,
+}, info) => {
+  const note = `${NOTE_PREFIX}nhanh ${info.project.name} ${Date.now()}`;
+  await page.goto("/dashboard");
+
+  // Máy tính mở bằng phím N; điện thoại bấm nút "+" ở thanh điều hướng dưới.
+  if (info.project.name === "desktop") {
+    await page.locator("body").click();
+    await page.keyboard.press("n");
+  } else {
+    await page.getByRole("button", { name: "Thêm giao dịch" }).click();
+  }
+  const dialog = page.getByRole("dialog", { name: "Thêm giao dịch" });
+  const amount = dialog.getByLabel("Số tiền (đ)");
+  // Máy tính: focus ô nhập một dòng; điện thoại: focus ô số tiền (bàn phím số).
+  await expect(
+    info.project.name === "desktop"
+      ? dialog.getByLabel("Nhập nhanh một dòng")
+      : amount,
+  ).toBeFocused();
+
+  await amount.fill("35");
+  await dialog.getByRole("button", { name: "Thêm k (nghìn)" }).click();
+  await expect(amount).toHaveValue("35k");
+  await expect(dialog.getByText("= 35.000 đ")).toBeVisible();
+  await dialog.locator("label", { hasText: /^Ăn uống$/ }).click();
+  await dialog.getByLabel("Ghi chú").fill(note);
+  await dialog.getByRole("button", { name: "Lưu & thêm tiếp" }).click();
+
+  // Form làm mới để nhập khoản tiếp theo; thông báo có nút Hoàn tác.
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Đã lưu −35.000 đ · Ăn uống");
+  await expect(dialog).toBeVisible();
+  await expect(amount).toHaveValue("");
+  await expect(amount).toBeFocused();
+
+  // Ghi chú đã dùng → tự chọn lại danh mục; Enter trong ô ghi chú = Lưu.
+  await amount.fill("1tr2");
+  await dialog.getByLabel("Ghi chú").fill(note);
+  await expect(dialog.getByRole("radio", { name: "Ăn uống" })).toBeChecked();
+  await dialog.getByLabel("Ghi chú").press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(status).toContainText("Đã lưu −1.200.000 đ · Ăn uống");
+
+  await page.goto("/transactions?q=" + encodeURIComponent(note));
+  await expect(
+    page.getByRole("button", { name: new RegExp(note) }),
+  ).toHaveCount(2);
+
+  // Hoàn tác khoản vừa lưu bằng nút trên thông báo.
+  await page.locator("body").click();
+  if (info.project.name === "desktop") await page.keyboard.press("n");
+  else await page.getByRole("button", { name: "Thêm giao dịch" }).click();
+  await amount.fill("1k5");
+  await dialog.locator("label", { hasText: /^Ăn uống$/ }).click();
+  await dialog.getByLabel("Ghi chú").fill(note);
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: new RegExp(note) }),
+  ).toHaveCount(3);
+  await status.getByRole("button", { name: "Hoàn tác" }).click();
+  await expect(status).toContainText("Đã hoàn tác");
+  await expect(
+    page.getByRole("button", { name: new RegExp(note) }),
+  ).toHaveCount(2);
+});
+
+test("nhập một dòng, chuyển phần thiếu xuống form, rồi lưu ngay bằng mẫu một chạm", async ({
+  page,
+}, info) => {
+  const note = `${NOTE_PREFIX}dong ${info.project.name} ${Date.now()}`;
+  const dialog = page.getByRole("dialog", { name: "Thêm giao dịch" });
+  const line = dialog.getByLabel("Nhập nhanh một dòng");
+  const status = page.getByRole("status");
+  const rows = () => page.getByRole("button", { name: new RegExp(note) });
+  const open = async () => {
+    await page.getByRole("button", { name: "Thêm giao dịch" }).click();
+    await expect(dialog).toBeVisible();
+  };
+
+  await page.goto("/transactions?q=" + encodeURIComponent(note));
+  await open();
+
+  // Ghi chú mới: chưa đoán được danh mục → Enter chuyển xuống form.
+  await line.fill(`${note} 40k`);
+  await expect(dialog.getByText(/chưa đoán được danh mục/)).toBeVisible();
+  await line.press("Enter");
+  await expect(dialog.getByLabel("Số tiền (đ)")).toHaveValue("40.000");
+  await expect(dialog.getByLabel("Ghi chú")).toHaveValue(note);
+  await dialog.locator("label", { hasText: /^Ăn uống$/ }).click();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // Lần sau: đoán được danh mục theo ghi chú → Enter lưu ngay, ô trống lại, hộp thoại vẫn mở.
+  await open();
+  await line.fill(`${note} 40k hôm qua`);
+  await expect(dialog.getByText(/Ăn uống .* Enter để lưu/)).toBeVisible();
+  await line.press("Enter");
+  await expect(status).toContainText("Đã lưu −40.000 đ · Ăn uống");
+  await expect(line).toHaveValue("");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows()).toHaveCount(2);
+
+  // Đã lặp lại 2 lần → thành mẫu "Lưu ngay"; một chạm là lưu, có Hoàn tác.
+  await open();
+  const template = dialog.getByRole("button", {
+    name: new RegExp(`^Lưu ngay: ${note}, 40\\.000 đ`),
+  });
+  await template.click();
+  await expect(dialog).toBeHidden();
+  await expect(status).toContainText(`Đã lưu −40.000 đ · ${note}`);
+  await expect(rows()).toHaveCount(3);
+  await status.getByRole("button", { name: "Hoàn tác" }).click();
+  await expect(rows()).toHaveCount(2);
 });

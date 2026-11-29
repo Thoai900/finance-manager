@@ -20,5 +20,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|api/auth|_next/static|_next/image|favicon.ico).*)"],
+  // Manifest và biểu tượng app phải tải được khi chưa đăng nhập (trình duyệt tải manifest không kèm cookie).
+  matcher: [
+    "/((?!login|api/auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|icons/|apple-icon).*)",
+  ],
 };

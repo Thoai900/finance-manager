@@ -133,3 +133,100 @@ test("nhập sao kê: xem trước, chọn danh mục, nhập, nhập lại bị
   );
   expect(left.rows[0].n).toBe(0);
 });
+
+test("ghép dòng sao kê với giao dịch nhập tay, bỏ ghép thử, liệt kê khoản nhập tay chưa khớp", async ({
+  page,
+}, info) => {
+  const accountId = `e2e_match_${info.project.name}`;
+  const accountName = `${ACCOUNT_PREFIX}ghep ${info.project.name}`;
+  await sql(
+    "INSERT INTO accounts (id, name, type, initial_balance) VALUES ($1, $2, 'bank', 0)",
+    [accountId, accountName],
+  );
+  const manual = (id: string, amount: number, date: string, note: string) =>
+    sql(
+      `INSERT INTO transactions (id, type, amount, account_id, category_id, occurred_at, note, updated_at)
+       VALUES ($1, 'expense', $2, $3, 'cat_an_uong', $4, $5, now())`,
+      [id, amount, accountId, `${date}T00:00:00+07:00`, note],
+    );
+  // Nhập tay hôm trước ngày sao kê ghi (ngân hàng ghi ngày làm việc kế tiếp).
+  await manual(`${accountId}_cafe`, 55000, "2026-11-02", "E2E cafe sang");
+  await manual(`${accountId}_typo`, 99000, "2026-11-10", "E2E go nham");
+
+  const xlsx = Buffer.from(
+    await buildStatementXlsx({
+      from: "01/11/2026",
+      to: "30/11/2026",
+      opening: 1000000,
+      rows: [
+        {
+          date: "03/11/2026",
+          counterparty: "HIGHLANDS COFFEE",
+          description: "order 1",
+          ref: `E2E-M-${info.project.name}-1`,
+          debit: 55000,
+        },
+        {
+          date: "05/11/2026",
+          counterparty: SENDER,
+          description: "chuyen tien",
+          ref: `E2E-M-${info.project.name}-2`,
+          credit: 300000,
+        },
+      ],
+    }),
+  );
+
+  await page.goto("/import", { waitUntil: "networkidle" });
+  await page
+    .getByRole("combobox", { name: "Ví" })
+    .selectOption({ label: accountName });
+  await page.getByLabel("File sao kê (.xlsx)").setInputFiles({
+    name: "SaoKe_ghep.xlsx",
+    mimeType: "application/octet-stream",
+    buffer: xlsx,
+  });
+  await page.getByRole("button", { name: "Đọc file" }).click();
+
+  await expect(page.getByText(/1\s*giao dịch mới/)).toBeVisible();
+  await expect(page.getByText(/1\s*khớp giao dịch nhập tay/)).toBeVisible();
+  const cafeRow = page.getByRole("listitem").filter({ hasText: "HIGHLANDS" });
+  await expect(cafeRow).toContainText("02/11/2026 · E2E cafe sang · Ăn uống");
+  const merge = cafeRow.getByLabel("Ghép (không nhập thêm)");
+  await expect(merge).toBeChecked();
+  await expect(
+    page.getByText("1 giao dịch nhập tay trong kỳ chưa khớp dòng nào"),
+  ).toBeVisible();
+  await expect(page.getByText(/E2E go nham/)).toBeVisible();
+  // Số dư dự kiến: ban đầu 0 − 55.000 − 99.000 (nhập tay) + 300.000.
+  await expect(
+    page.locator("strong", { hasText: /^146\.000 đ$/ }),
+  ).toBeVisible();
+
+  // Bỏ ghép thử: dòng thành giao dịch mới, số dư dự kiến trừ thêm 55.000.
+  await merge.uncheck();
+  await expect(page.getByText(/2\s*giao dịch mới/)).toBeVisible();
+  await expect(
+    page.locator("strong", { hasText: /^91\.000 đ$/ }),
+  ).toBeVisible();
+  await merge.check();
+
+  await page.getByRole("button", { name: "Nhập 1 giao dịch, ghép 1" }).click();
+  await expect(
+    page.getByText("Đã nhập 1 giao dịch, ghép 1 giao dịch nhập tay"),
+  ).toBeVisible();
+  const merged = await sql(
+    "SELECT note, import_key, counterparty FROM transactions WHERE id = $1",
+    [`${accountId}_cafe`],
+  );
+  expect(merged.rows[0]).toEqual({
+    note: "E2E cafe sang",
+    import_key: `E2E-M-${info.project.name}-1`,
+    counterparty: "HIGHLANDS COFFEE",
+  });
+  const count = await sql(
+    "SELECT count(*)::int AS n FROM transactions WHERE account_id = $1",
+    [accountId],
+  );
+  expect(count.rows[0].n).toBe(3);
+});

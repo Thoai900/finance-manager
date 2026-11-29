@@ -1,13 +1,15 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, FileUp } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileUp, Link2 } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { isoToDmy } from "@/lib/dates";
+import { formatVnd } from "@/lib/money";
 import { importStatement, previewStatement } from "@/server/actions/import";
 import type {
   ImportPreview,
   ImportSummary,
+  ManualInfo,
   PreviewRow,
 } from "@/server/import/types";
 import { FormError, FormField } from "../form-field";
@@ -61,6 +63,10 @@ function Stat({
   );
 }
 
+function manualText(m: ManualInfo) {
+  return `${isoToDmy(m.date)} · ${m.note ? `${m.note} · ` : ""}${m.label}`;
+}
+
 export function ImportWizard({
   accounts,
   defaultAccountId,
@@ -72,6 +78,8 @@ export function ImportWizard({
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [chosen, setChosen] = useState<Record<string, string | null>>({});
   const [remember, setRemember] = useState<Record<string, string>>({});
+  // Dòng khớp giao dịch nhập tay mà người dùng chọn nhập riêng (không ghép).
+  const [unmatched, setUnmatched] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [inputKey, setInputKey] = useState(0);
@@ -86,8 +94,23 @@ export function ImportWizard({
 
   const categoryOf = (row: PreviewRow) =>
     row.key in chosen ? chosen[row.key] : row.categoryId;
-  const newRows = preview?.rows.filter((r) => !r.duplicate) ?? [];
+  const isMerged = (row: PreviewRow) =>
+    row.match !== null && !unmatched.has(row.key);
+  const newRows =
+    preview?.rows.filter((r) => !r.duplicate && !isMerged(r)) ?? [];
+  const mergedCount = preview?.rows.filter(isMerged).length ?? 0;
   const uncategorized = newRows.filter((r) => !categoryOf(r)).length;
+  // Bỏ ghép một dòng = nhập thêm dòng đó, giao dịch nhập tay vẫn giữ → số dư đổi theo.
+  const balanceAfter = preview
+    ? preview.rows
+        .filter((r) => r.match && unmatched.has(r.key))
+        .reduce(
+          (sum, r) => sum + BigInt(r.signedAmount),
+          BigInt(preview.balanceAfterRaw),
+        )
+    : 0n;
+  const matchesClosing =
+    preview !== null && balanceAfter === BigInt(preview.closingRaw);
 
   function reset() {
     setFile(null);
@@ -95,6 +118,7 @@ export function ImportWizard({
     setSummary(null);
     setChosen({});
     setRemember({});
+    setUnmatched(new Set());
     setError(null);
     setInputKey((k) => k + 1);
   }
@@ -129,6 +153,7 @@ export function ImportWizard({
         remember: Object.entries(remember).map(
           ([counterparty, categoryId]) => ({ counterparty, categoryId }),
         ),
+        unmatch: [...unmatched],
       }),
     );
     startTransition(async () => {
@@ -188,6 +213,7 @@ export function ImportWizard({
         <p className="flex items-center gap-2 text-lg font-semibold">
           <CheckCircle2 className="size-5 text-income" aria-hidden />
           Đã nhập {summary.imported} giao dịch
+          {summary.merged ? `, ghép ${summary.merged} giao dịch nhập tay` : ""}
           {summary.skipped ? `, bỏ qua ${summary.skipped} đã có` : ""}
         </p>
         {summary.matchesClosing ? (
@@ -207,8 +233,8 @@ export function ImportWizard({
               <strong className="tabular-nums">{summary.balanceAfter}</strong>,
               khác số dư cuối kỳ trên sao kê (
               <span className="tabular-nums">{summary.closing}</span>). Có thể
-              còn thiếu một kỳ sao kê, hoặc ví có giao dịch nhập tay trùng với
-              sao kê.
+              còn thiếu một kỳ sao kê, hoặc ví có giao dịch nhập tay không khớp
+              dòng nào trên sao kê.
             </span>
           </p>
         )}
@@ -285,7 +311,8 @@ export function ImportWizard({
           kỳ.
         </p>
         <p className="text-sm">
-          <strong>{preview.newCount}</strong> giao dịch mới ·{" "}
+          <strong>{newRows.length}</strong> giao dịch mới ·{" "}
+          <strong>{mergedCount}</strong> khớp giao dịch nhập tay (ghép) ·{" "}
           <strong>{preview.duplicateCount}</strong> đã nhập trước đó (bỏ qua) ·{" "}
           <strong>{uncategorized}</strong> chưa phân loại
         </p>
@@ -295,10 +322,10 @@ export function ImportWizard({
             kỳ ({preview.opening}).
           </p>
         ) : null}
-        {preview.matchesClosing ? (
+        {matchesClosing ? (
           <p className="text-sm">
             Sau khi nhập, số dư ví sẽ là{" "}
-            <strong className="tabular-nums">{preview.balanceAfter}</strong>,
+            <strong className="tabular-nums">{formatVnd(balanceAfter)}</strong>,
             khớp số dư cuối kỳ.
           </p>
         ) : (
@@ -307,10 +334,15 @@ export function ImportWizard({
               className="size-4 shrink-0 text-expense"
               aria-hidden
             />
-            Sau khi nhập, số dư ví sẽ là{" "}
-            <strong className="tabular-nums">{preview.balanceAfter}</strong>,
-            khác số dư cuối kỳ ({preview.closing}). Có thể còn thiếu một kỳ sao
-            kê trước kỳ này.
+            <span>
+              Sau khi nhập, số dư ví sẽ là{" "}
+              <strong className="tabular-nums">
+                {formatVnd(balanceAfter)}
+              </strong>
+              , khác số dư cuối kỳ ({preview.closing}). Có thể còn thiếu một kỳ
+              sao kê trước kỳ này, hoặc có giao dịch nhập tay chưa khớp (xem bên
+              dưới).
+            </span>
           </p>
         )}
       </GlassCard>
@@ -319,8 +351,10 @@ export function ImportWizard({
         <ul>
           {preview.rows.map((row, i) => {
             const categoryId = categoryOf(row);
+            const merged = isMerged(row);
             const showRemember =
               !row.duplicate &&
+              !merged &&
               row.counterparty &&
               categoryId &&
               (categoryId !== row.categoryId || row.counterparty in remember);
@@ -365,15 +399,40 @@ export function ImportWizard({
                   </p>
                 ) : (
                   <div className="flex flex-col gap-1.5 self-center">
-                    <GlassSelect
-                      aria-label={`Danh mục cho giao dịch dòng ${row.line}`}
-                      value={categoryId ?? ""}
-                      onChange={(e) => choose(row, e.target.value)}
-                      className="h-9"
-                    >
-                      <option value="">Chưa phân loại</option>
-                      <CategoryOptions categories={byKind[row.type]} />
-                    </GlassSelect>
+                    {row.match ? (
+                      <div className="glass-strong flex flex-col gap-1 rounded-lg p-2 text-xs">
+                        <p className="flex items-center gap-1 font-medium">
+                          <Link2 className="size-3.5 shrink-0" aria-hidden />
+                          Khớp giao dịch nhập tay
+                        </p>
+                        <p className="text-fg-muted">{manualText(row.match)}</p>
+                        <label className="flex items-start gap-2">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 accent-accent"
+                            checked={merged}
+                            onChange={(e) => {
+                              const next = new Set(unmatched);
+                              if (e.target.checked) next.delete(row.key);
+                              else next.add(row.key);
+                              setUnmatched(next);
+                            }}
+                          />
+                          <span>Ghép (không nhập thêm)</span>
+                        </label>
+                      </div>
+                    ) : null}
+                    {merged ? null : (
+                      <GlassSelect
+                        aria-label={`Danh mục cho giao dịch dòng ${row.line}`}
+                        value={categoryId ?? ""}
+                        onChange={(e) => choose(row, e.target.value)}
+                        className="h-9"
+                      >
+                        <option value="">Chưa phân loại</option>
+                        <CategoryOptions categories={byKind[row.type]} />
+                      </GlassSelect>
+                    )}
                     {showRemember ? (
                       <label className="flex items-start gap-2 text-xs">
                         <input
@@ -400,6 +459,32 @@ export function ImportWizard({
         </ul>
       </GlassCard>
 
+      {preview.unmatchedManual.length ? (
+        <GlassCard className="flex flex-col gap-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <AlertTriangle
+              className="size-4 shrink-0 text-warning"
+              aria-hidden
+            />
+            {preview.unmatchedManual.length} giao dịch nhập tay trong kỳ chưa
+            khớp dòng nào
+          </h2>
+          <p className="text-sm text-fg-muted">
+            Kiểm tra lại: có thể gõ sai số tiền hoặc ngày (lệch quá 3 ngày),
+            hoặc khoản này không đi qua ví {preview.accountName}. Sửa hoặc xoá ở
+            trang Giao dịch rồi đọc lại file.
+          </p>
+          <ul className="flex flex-col gap-1 text-sm">
+            {preview.unmatchedManual.map((m, i) => (
+              <li key={i} className="flex justify-between gap-3">
+                <span className="min-w-0 truncate">{manualText(m)}</span>
+                <span className="shrink-0 tabular-nums">{m.amount}</span>
+              </li>
+            ))}
+          </ul>
+        </GlassCard>
+      ) : null}
+
       <FormError message={error} />
       <div className="flex flex-wrap justify-end gap-3">
         <GlassButton onClick={reset} disabled={pending}>
@@ -408,9 +493,11 @@ export function ImportWizard({
         <GlassButton
           variant="primary"
           onClick={onImport}
-          disabled={pending || preview.newCount === 0}
+          disabled={pending || newRows.length + mergedCount === 0}
         >
-          {pending ? "Đang nhập…" : `Nhập ${preview.newCount} giao dịch`}
+          {pending
+            ? "Đang nhập…"
+            : `Nhập ${newRows.length} giao dịch${mergedCount ? `, ghép ${mergedCount}` : ""}`}
         </GlassButton>
       </div>
     </div>

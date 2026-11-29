@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { vnDateToUtc } from "@/lib/dates";
 import { db } from "@/lib/db";
-import { parseVnd } from "@/lib/money";
+import { parseAmountInput } from "@/lib/money";
 import { buildSearchText } from "@/lib/vn-text";
 import { type ActionResult, fail, OK } from "./result";
 import { requireOwner } from "../auth-guard";
@@ -20,11 +20,11 @@ const txSchema = z.object({
     error: "Chọn loại giao dịch",
   }),
   amount: z.string().transform((s, ctx) => {
-    const v = parseVnd(s);
+    const v = parseAmountInput(s);
     if (v === null || v <= 0n || v > MAX_AMOUNT) {
       ctx.addIssue({
         code: "custom",
-        message: "Số tiền phải là số dương. Ví dụ: 50.000",
+        message: "Số tiền phải là số dương. Ví dụ: 50.000 hoặc 50k",
       });
       return z.NEVER;
     }
@@ -110,20 +110,22 @@ async function validateLinks(
   return { data: { ...input, toAccountId: null } };
 }
 
+/** Trả về `id` của giao dịch mới để giao diện có thể hoàn tác ngay. */
 export async function createTransaction(
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<ActionResult<{ id: string }>> {
   await requireOwner();
   const parsed = read(formData);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const { error, data } = await validateLinks(parsed.data);
   if (error) return fail(error);
   const { date, ...rest } = data!;
-  await db.transaction.create({
+  const { id } = await db.transaction.create({
     data: { ...rest, occurredAt: date, searchText: buildSearchText(rest.note) },
+    select: { id: true },
   });
   refresh();
-  return OK;
+  return { ok: true, id };
 }
 
 export async function updateTransaction(
