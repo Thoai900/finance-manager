@@ -83,6 +83,8 @@ model Transaction {
   importKey        String?         @map("import_key")
   /// Ghi chú + nội dung + đối tác, đã bỏ dấu, chữ thường — để tìm kiếm không dấu.
   searchText       String?         @map("search_text")
+  /// Giao dịch nhập tay được ghép với dòng sao kê: ngày nhập tay gốc, để hoàn tác lần nhập trả lại như cũ.
+  manualOccurredAt DateTime?       @map("manual_occurred_at") @db.Timestamptz(6)
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
