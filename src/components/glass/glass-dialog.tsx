@@ -4,7 +4,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 type GlassDialogProps = {
-  trigger: React.ReactNode;
+  /** Bỏ trống khi hộp thoại được mở bằng code (điều khiển qua `open`). */
+  trigger?: React.ReactNode;
   title: string;
   description?: string;
   children: React.ReactNode;
@@ -22,7 +23,7 @@ export function GlassDialog({
 }: GlassDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
+      {trigger ? <Dialog.Trigger asChild>{trigger}</Dialog.Trigger> : null}
       <Dialog.Portal>
         {/* Lớp phủ chỉ làm tối, không làm mờ, để không có hai lớp blur chồng nhau. */}
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />

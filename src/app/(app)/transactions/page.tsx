@@ -1,22 +1,18 @@
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, FileUp } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
-import { GlassButton } from "@/components/glass/glass-button";
 import { GlassCard } from "@/components/glass/glass-card";
 import { PageHeader } from "@/components/page-header";
 import {
-  type AccountOption,
-  type CategoryOption,
   TransactionFormDialog,
+  TransactionFormProvider,
 } from "@/components/transactions/transaction-dialog";
 import { TransactionFilters } from "@/components/transactions/transaction-filters";
 import { cn } from "@/lib/cn";
-import { formatVnDate, todayVnIso, toVnIsoDate } from "@/lib/dates";
+import { formatVnDate, toVnIsoDate } from "@/lib/dates";
 import { formatVnd, formatVndPlain } from "@/lib/money";
-import { listAccounts } from "@/server/queries/accounts";
-import { listCategoryTree } from "@/server/queries/categories";
+import { getTransactionFormContext } from "@/server/queries/quick-entry";
 import {
-  getLastUsedAccountId,
   listTransactions,
   PAGE_SIZE,
   parseTxFilters,
@@ -87,31 +83,10 @@ async function TransactionsContent({
   searchParams: PageProps<"/transactions">["searchParams"];
 }) {
   const filters = parseTxFilters(await searchParams);
-  const [accounts, tree, lastAccountId, { items, total }] = await Promise.all([
-    listAccounts(),
-    listCategoryTree(),
-    getLastUsedAccountId(),
+  const [ctx, { items, total }] = await Promise.all([
+    getTransactionFormContext(),
     listTransactions(filters),
   ]);
-
-  const accountOptions: AccountOption[] = accounts.map((a) => ({
-    id: a.id,
-    name: a.name,
-    archived: a.archived,
-  }));
-  const categoryOptions: CategoryOption[] = tree.map((c) => ({
-    id: c.id,
-    name: c.name,
-    kind: c.kind,
-    children: c.children.map((ch) => ({ id: ch.id, name: ch.name })),
-  }));
-  const ctx = {
-    accounts: accountOptions,
-    categories: categoryOptions,
-    defaultAccountId:
-      lastAccountId ?? accounts.find((a) => !a.archived)?.id ?? "",
-    today: todayVnIso(),
-  };
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   // Nhóm theo ngày (giờ VN), giữ thứ tự mới nhất trước.
@@ -125,73 +100,73 @@ async function TransactionsContent({
 
   return (
     <>
+      {/* Thêm giao dịch: nút "+" ở thanh điều hướng. Trên điện thoại, đây là lối vào Nhập sao kê. */}
       <div className="mb-4 flex justify-end">
-        <TransactionFormDialog
-          {...ctx}
-          trigger={
-            <GlassButton variant="primary">
-              <Plus className="size-4" aria-hidden />
-              Thêm giao dịch
-            </GlassButton>
-          }
-        />
+        <Link
+          href="/import"
+          className="glass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium"
+        >
+          <FileUp className="size-4" aria-hidden />
+          Nhập sao kê
+        </Link>
       </div>
       <TransactionFilters
         filters={filters}
-        accounts={accountOptions}
-        categories={categoryOptions}
+        accounts={ctx.accounts}
+        categories={ctx.categories}
       />
 
-      <GlassCard strong className="p-0">
-        {items.length === 0 ? (
-          <p className="p-5 text-fg-muted">
-            {total === 0 && filters.page === 1
-              ? "Chưa có giao dịch nào."
-              : "Không có giao dịch ở trang này."}
-          </p>
-        ) : (
-          groups.map((g) => (
-            <section key={g.day}>
-              <h2 className="border-glass-border bg-fg/5 px-5 py-2 text-sm text-fg-muted [&:not(:first-child)]:border-t">
-                {g.label}
-              </h2>
-              <ul>
-                {g.items.map((tx) => (
-                  <li key={tx.id} className="border-t border-glass-border">
-                    <TransactionFormDialog
-                      {...ctx}
-                      transaction={{
-                        id: tx.id,
-                        type: tx.type,
-                        amount: formatVndPlain(tx.amount),
-                        date: toVnIsoDate(tx.occurredAt),
-                        accountId: tx.accountId,
-                        toAccountId: tx.toAccountId,
-                        categoryId: tx.categoryId,
-                        note: tx.note ?? "",
-                        source: tx.importBatchId
-                          ? {
-                              counterparty: tx.counterparty,
-                              description: tx.rawDescription,
-                            }
-                          : null,
-                      }}
-                      trigger={
-                        <button
-                          type="button"
-                          className="block w-full hover:bg-fg/5 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset"
-                        >
-                          <TransactionRow tx={tx} />
-                        </button>
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))
-        )}
-      </GlassCard>
+      <TransactionFormProvider value={ctx}>
+        <GlassCard strong className="p-0">
+          {items.length === 0 ? (
+            <p className="p-5 text-fg-muted">
+              {total === 0 && filters.page === 1
+                ? "Chưa có giao dịch nào."
+                : "Không có giao dịch ở trang này."}
+            </p>
+          ) : (
+            groups.map((g) => (
+              <section key={g.day}>
+                <h2 className="border-glass-border bg-fg/5 px-5 py-2 text-sm text-fg-muted [&:not(:first-child)]:border-t">
+                  {g.label}
+                </h2>
+                <ul>
+                  {g.items.map((tx) => (
+                    <li key={tx.id} className="border-t border-glass-border">
+                      <TransactionFormDialog
+                        transaction={{
+                          id: tx.id,
+                          type: tx.type,
+                          amount: formatVndPlain(tx.amount),
+                          date: toVnIsoDate(tx.occurredAt),
+                          accountId: tx.accountId,
+                          toAccountId: tx.toAccountId,
+                          categoryId: tx.categoryId,
+                          note: tx.note ?? "",
+                          source: tx.importBatchId
+                            ? {
+                                counterparty: tx.counterparty,
+                                description: tx.rawDescription,
+                              }
+                            : null,
+                        }}
+                        trigger={
+                          <button
+                            type="button"
+                            className="block w-full hover:bg-fg/5 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset"
+                          >
+                            <TransactionRow tx={tx} />
+                          </button>
+                        }
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
+        </GlassCard>
+      </TransactionFormProvider>
 
       <nav
         aria-label="Phân trang"

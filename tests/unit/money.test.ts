@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { formatVnd, formatVndPlain, parseVnd } from "@/lib/money";
+import {
+  formatVnd,
+  formatVndPlain,
+  parseAmountInput,
+  parseVnd,
+} from "@/lib/money";
 
 describe("formatVnd", () => {
   test.each([
@@ -60,4 +65,34 @@ describe("parseVnd", () => {
       expect(parseVnd(formatVnd(v))).toBe(v);
     }
   });
+});
+
+describe("parseAmountInput", () => {
+  test.each([
+    ["35000", 35000n],
+    ["35.000", 35000n],
+    ["35k", 35000n],
+    ["35K", 35000n],
+    ["35 k", 35000n],
+    ["1k5", 1500n],
+    ["1tr", 1_000_000n],
+    ["1tr2", 1_200_000n],
+    ["1tr25", 1_250_000n],
+    ["1tr250", 1_250_000n],
+    ["1,5tr", 1_500_000n],
+    ["1.5tr", 1_500_000n],
+    ["2 triệu", 2_000_000n],
+    ["2 nghìn", 2000n],
+    ["1 tỷ", 1_000_000_000n],
+    ["25tr", 25_000_000n],
+  ])("%s → %s", (input, expected) => {
+    expect(parseAmountInput(input)).toBe(expected);
+  });
+
+  test.each(["", "k", "abc", "35x", "1,5tr2", "1k2345", "1.5", "tr5"])(
+    "không hợp lệ: %j",
+    (input) => {
+      expect(parseAmountInput(input)).toBeNull();
+    },
+  );
 });

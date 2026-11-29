@@ -41,3 +41,41 @@ export function parseVnd(input: string): bigint | null {
   const value = BigInt(s.replace(/[.,]/g, ""));
   return negative ? -value : value;
 }
+
+const UNITS: [RegExp, bigint][] = [
+  [/^(k|nghin|ngan)$/, 1_000n],
+  [/^(tr|trieu)$/, 1_000_000n],
+  [/^(ty)$/, 1_000_000_000n],
+];
+// "35k", "1,5tr", "1.5tr", "1tr2" (= 1,2 triệu), "1k5" (= 1.500). Chữ đã bỏ dấu.
+const SHORTHAND = /^(\d+)(?:[.,](\d+))?([a-z]+)(\d*)$/;
+
+/**
+ * Số tiền gõ tay trong form giao dịch: mọi dạng `parseVnd` nhận, thêm cách viết tắt
+ * "35k", "1tr2", "1,5tr", "2 triệu", "1 tỷ". Trả null nếu không hợp lệ hoặc lẻ dưới 1 đồng.
+ */
+export function parseAmountInput(input: string): bigint | null {
+  const exact = parseVnd(input);
+  if (exact !== null) return exact;
+  const s = input
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  const m = SHORTHAND.exec(s);
+  if (!m) return null;
+  const [, whole, decimal, unitText, trailing] = m;
+  if (decimal && trailing) return null; // "1,5tr2" không rõ nghĩa
+  const unit = UNITS.find(([re]) => re.test(unitText))?.[1];
+  if (!unit) return null;
+  const fraction = decimal ?? trailing;
+  let value = BigInt(whole) * unit;
+  if (fraction) {
+    const scale = 10n ** BigInt(fraction.length);
+    const part = BigInt(fraction) * unit;
+    if (part % scale !== 0n) return null;
+    value += part / scale;
+  }
+  return value;
+}
