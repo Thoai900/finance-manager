@@ -10,6 +10,7 @@ import { GlassButton } from "../glass/glass-button";
 import { GlassDialog } from "../glass/glass-dialog";
 import { GlassInput } from "../glass/glass-input";
 import { useActionForm } from "../use-action-form";
+import { toast } from "../toast";
 
 type Props = {
   categoryId: string;
@@ -84,6 +85,7 @@ export function CopyBudgetsButton({ month }: { month: string }) {
           startTransition(async () => {
             const r = await copyBudgetsFromPreviousMonth(month);
             setError(r.ok ? null : r.error);
+            if (r.ok) toast("Đã chép ngân sách tháng trước");
           })
         }
       >

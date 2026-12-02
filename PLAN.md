@@ -338,6 +338,14 @@ tests/
 
 **Kiểm tra:** E2E xanh; dùng thật trên điện thoại 1 tuần với sao kê tháng gần nhất.
 
+**Đã làm (ghi chú triển khai):**
+- Xuất CSV: `GET /api/export/transactions` dùng chung bộ lọc với trang Giao dịch (`src/lib/csv.ts`, `src/server/queries/export.ts`). UTF-8 có BOM, CRLF, số tiền có dấu, chặn CSV injection. Nút ở trang Giao dịch (khi có dữ liệu) và Cài đặt.
+- Trạng thái: `(app)/loading.tsx` (khung xương), `(app)/error.tsx` (thử lại bằng `retry()`, chỉ hiện mã lỗi), `global-error.tsx`.
+- Toast (`src/components/toast.tsx`, không thêm thư viện, `aria-live`): lưu form, xoá, lưu trữ ví, chép ngân sách.
+- Bảo mật: header chống iframe/nosniff/referrer/permissions; đã rà soát mọi hàm export ở `src/server` đều qua `requireOwner()`.
+- Triển khai thật: Vercel + Neon (Singapore) + Google OAuth (chế độ Testing). Xem README.
+- Còn lại: E2E cho xuất CSV, dùng thật 1 tuần trên điện thoại.
+
 **Tổng MVP: khoảng 3–3,5 tuần toàn thời gian.** Bỏ được màn ghép cột nhờ chỉ dùng một ngân hàng.
 
 ### Giai đoạn 9 — Sau MVP

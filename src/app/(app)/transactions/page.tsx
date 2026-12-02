@@ -1,7 +1,7 @@
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, Download, Plus } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
-import { GlassButton } from "@/components/glass/glass-button";
+import { GlassButton, glassButtonClass } from "@/components/glass/glass-button";
 import { GlassCard } from "@/components/glass/glass-card";
 import { PageHeader } from "@/components/page-header";
 import {
@@ -64,7 +64,7 @@ function TransactionRow({ tx }: { tx: Tx }) {
   );
 }
 
-function pageHref(filters: TxFilters, page: number) {
+function filterParams(filters: TxFilters) {
   const params = new URLSearchParams();
   const entries: [string, string | undefined][] = [
     ["from", filters.from],
@@ -76,6 +76,11 @@ function pageHref(filters: TxFilters, page: number) {
     ["q", filters.q],
   ];
   for (const [k, v] of entries) if (v) params.set(k, v);
+  return params;
+}
+
+function pageHref(filters: TxFilters, page: number) {
+  const params = filterParams(filters);
   if (page > 1) params.set("page", String(page));
   const qs = params.toString();
   return qs ? `/transactions?${qs}` : "/transactions";
@@ -125,7 +130,17 @@ async function TransactionsContent({
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex justify-end gap-2">
+        {total > 0 ? (
+          <a
+            href={`/api/export/transactions?${filterParams(filters)}`}
+            download
+            className={glassButtonClass()}
+          >
+            <Download className="size-4" aria-hidden />
+            Xuất CSV
+          </a>
+        ) : null}
         <TransactionFormDialog
           {...ctx}
           trigger={

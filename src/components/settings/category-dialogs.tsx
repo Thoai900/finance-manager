@@ -171,6 +171,7 @@ export function CategoryRowActions({
         title={`Xoá danh mục "${category.name}"?`}
         description="Ngân sách và quy tắc phân loại của danh mục này cũng bị xoá. Không xoá được nếu danh mục đang có giao dịch."
         confirmLabel="Xoá danh mục"
+        successMessage="Đã xoá danh mục"
         onConfirm={() => deleteCategory(category.id)}
       />
     </div>

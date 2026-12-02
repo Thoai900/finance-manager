@@ -1,7 +1,8 @@
-import { ChevronRight, Tags, Wallet, Wand2 } from "lucide-react";
+import { ChevronRight, Download, Tags, Wallet, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { GlassCard } from "@/components/glass/glass-card";
 import { LogoutButton } from "@/components/app-nav";
+import { glassButtonClass } from "@/components/glass/glass-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 const LINKS = [
@@ -56,6 +57,23 @@ export default function SettingsPage() {
           <p className="text-fg-muted">Giao diện</p>
           <div>
             <ThemeToggle />
+          </div>
+        </GlassCard>
+        <GlassCard className="flex flex-col gap-3">
+          <p className="text-fg-muted">Dữ liệu</p>
+          <p className="text-sm text-fg-muted">
+            Tải toàn bộ giao dịch về máy (mở được bằng Excel). Nên tải định kỳ
+            để có bản sao riêng.
+          </p>
+          <div>
+            <a
+              href="/api/export/transactions"
+              download
+              className={glassButtonClass()}
+            >
+              <Download className="size-4" aria-hidden />
+              Xuất toàn bộ giao dịch (CSV)
+            </a>
           </div>
         </GlassCard>
         <GlassCard className="flex flex-col gap-3">

@@ -5,6 +5,7 @@ import type { ActionResult } from "@/server/actions/result";
 import { FormError } from "./form-field";
 import { GlassButton } from "./glass/glass-button";
 import { GlassDialog } from "./glass/glass-dialog";
+import { toast } from "./toast";
 
 type ConfirmDialogProps = {
   trigger: React.ReactNode;
@@ -12,6 +13,8 @@ type ConfirmDialogProps = {
   description: string;
   confirmLabel: string;
   onConfirm: () => Promise<ActionResult>;
+  /** Thông báo ngắn khi làm xong, vd. "Đã xoá ví". */
+  successMessage?: string;
 };
 
 export function ConfirmDialog({
@@ -20,6 +23,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   onConfirm,
+  successMessage,
 }: ConfirmDialogProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +53,10 @@ export function ConfirmDialog({
             onClick={() =>
               startTransition(async () => {
                 const result = await onConfirm();
-                if (result.ok) setOpen(false);
-                else setError(result.error);
+                if (result.ok) {
+                  setOpen(false);
+                  if (successMessage) toast(successMessage);
+                } else setError(result.error);
               })
             }
           >

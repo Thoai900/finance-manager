@@ -17,6 +17,7 @@ export function UndoImportButton({
       title="Hoàn tác lần nhập này?"
       description={`Xoá ${count} giao dịch của lần nhập này (kể cả danh mục, ghi chú đã sửa sau đó). Số dư ví được tính lại.`}
       confirmLabel="Hoàn tác"
+      successMessage="Đã hoàn tác lần nhập"
       onConfirm={() => undoImport(batchId)}
     />
   );

@@ -15,6 +15,7 @@ import { GlassDialog } from "../glass/glass-dialog";
 import { GlassInput } from "../glass/glass-input";
 import { GlassSelect } from "../glass/glass-select";
 import { useActionForm } from "../use-action-form";
+import { toast } from "../toast";
 
 /** Dữ liệu ví truyền xuống client; số dư đã định dạng sẵn ("1.250.000"). */
 export type AccountFormValues = {
@@ -115,6 +116,8 @@ export function AccountRowActions({ account }: { account: AccountFormValues }) {
             startTransition(async () => {
               const r = await setAccountArchived(account.id, !account.archived);
               setError(r.ok ? null : r.error);
+              if (r.ok)
+                toast(account.archived ? "Đã khôi phục ví" : "Đã lưu trữ ví");
             })
           }
         >
@@ -125,6 +128,7 @@ export function AccountRowActions({ account }: { account: AccountFormValues }) {
           title={`Xoá ví "${account.name}"?`}
           description="Chỉ xoá được ví chưa có giao dịch. Thao tác này không thể hoàn tác."
           confirmLabel="Xoá ví"
+          successMessage="Đã xoá ví"
           onConfirm={() => deleteAccount(account.id)}
         />
       </div>

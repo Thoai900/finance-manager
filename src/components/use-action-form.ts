@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import type { ActionResult } from "@/server/actions/result";
+import { toast } from "./toast";
 
 /**
  * Gửi form tới Server Action mà không tự xoá dữ liệu đã nhập khi có lỗi
@@ -10,6 +11,7 @@ import type { ActionResult } from "@/server/actions/result";
 export function useActionForm(
   action: (formData: FormData) => Promise<ActionResult>,
   onSuccess: () => void,
+  successMessage = "Đã lưu",
 ) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -22,6 +24,7 @@ export function useActionForm(
       if (result.ok) {
         setError(null);
         onSuccess();
+        toast(successMessage);
       } else {
         setError(result.error);
       }

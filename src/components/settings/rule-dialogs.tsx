@@ -150,6 +150,7 @@ export function RuleRowActions({
         title="Xoá quy tắc?"
         description="Giao dịch đã nhập không bị đổi danh mục."
         confirmLabel="Xoá quy tắc"
+        successMessage="Đã xoá quy tắc"
         onConfirm={() => deleteRule(rule.id)}
       />
     </div>

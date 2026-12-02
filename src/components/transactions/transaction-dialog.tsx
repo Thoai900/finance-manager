@@ -247,6 +247,7 @@ function TransactionForm({
               title="Xoá giao dịch?"
               description="Số dư ví sẽ được tính lại. Thao tác này không thể hoàn tác."
               confirmLabel="Xoá giao dịch"
+              successMessage="Đã xoá giao dịch"
               onConfirm={async () => {
                 const r = await deleteTransaction(transaction.id);
                 if (r.ok) onDone();
